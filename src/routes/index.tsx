@@ -92,54 +92,77 @@ function MatrixPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="surface relative aspect-[4/3] p-6">
-          {/* Axes */}
-          <div className="absolute inset-x-6 top-1/2 h-px bg-border" />
-          <div className="absolute inset-y-6 left-1/2 w-px bg-border" />
-          <Quadrant pos="top-left" label="Alto impacto / Baja urgencia" tone="planificar" />
-          <Quadrant pos="top-right" label="Alto impacto / Alta urgencia" tone="hacer" />
-          <Quadrant pos="bottom-left" label="Bajo impacto / Baja urgencia" tone="eliminar" />
-          <Quadrant pos="bottom-right" label="Bajo impacto / Alta urgencia" tone="delegar" />
-          <div className="absolute bottom-1 right-3 text-[10px] uppercase tracking-widest text-muted-foreground">urgencia →</div>
-          <div className="absolute left-1 top-3 -rotate-90 origin-top-left text-[10px] uppercase tracking-widest text-muted-foreground" style={{ transformOrigin: 'top left' }}>← impacto</div>
+        <div className="surface relative overflow-hidden p-3">
+          <div
+            ref={boardRef}
+            onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
+            onDrop={handleBoardDrop}
+            className="relative aspect-[4/3] w-full rounded-2xl"
+            style={{
+              backgroundImage: `
+                radial-gradient(ellipse at 85% 15%, color-mix(in oklab, var(--color-accent) 22%, transparent), transparent 55%),
+                radial-gradient(ellipse at 15% 15%, color-mix(in oklab, var(--color-primary) 18%, transparent), transparent 55%),
+                radial-gradient(ellipse at 85% 85%, color-mix(in oklab, var(--color-primary) 12%, transparent), transparent 55%),
+                radial-gradient(ellipse at 15% 85%, color-mix(in oklab, var(--color-muted-foreground) 10%, transparent), transparent 55%),
+                linear-gradient(180deg, color-mix(in oklab, var(--color-foreground) 3%, transparent), transparent)
+              `,
+            }}
+          >
+            <div
+              className="pointer-events-none absolute inset-0 rounded-2xl opacity-[0.07]"
+              style={{
+                backgroundImage:
+                  "linear-gradient(to right, currentColor 1px, transparent 1px), linear-gradient(to bottom, currentColor 1px, transparent 1px)",
+                backgroundSize: "10% 10%",
+              }}
+            />
 
-          {/* Drop zones overlay for drag */}
-          <div className="absolute inset-6 grid grid-cols-2 grid-rows-2">
-            {[
-              [2, 8], [8, 8],
-              [2, 2], [8, 2],
-            ].map(([u, i], idx) => (
-              <div
-                key={idx}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => handleDrop(e, u, i)}
-                className="rounded-xl transition-colors hover:bg-foreground/5"
-              />
-            ))}
+            <QuadLabel pos="top-left" title="Estratégicas" hint="Alta complejidad · Baja urgencia" />
+            <QuadLabel pos="top-right" title="Críticas" hint="Alta complejidad · Alta urgencia" emphasis />
+            <QuadLabel pos="bottom-left" title="Opcionales" hint="Baja complejidad · Baja urgencia" />
+            <QuadLabel pos="bottom-right" title="Operativas" hint="Baja complejidad · Alta urgencia" />
+
+            <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/80">
+              urgencia  →
+            </div>
+            <div className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 -rotate-90 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/80">
+              complejidad  →
+            </div>
+
+            {sorted.map((t) => {
+              const c = getComplexity(t);
+              const x = ((t.urgency - 1) / 9) * 100;
+              const y = 100 - ((c - 1) / 9) * 100;
+              const score = priorityScore(t);
+              const critical = t.urgency >= 7 && c >= 7;
+              return (
+                <div
+                  key={t.id}
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, t.id)}
+                  onClick={() => { setEditing(t); setOpen(true); }}
+                  className={`group absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-grab select-none rounded-2xl px-3 py-2 text-xs font-medium backdrop-blur-md transition-all duration-300 ease-out hover:z-20 hover:scale-[1.06] active:cursor-grabbing ${
+                    critical
+                      ? "bg-gradient-to-br from-accent/90 to-primary/90 text-primary-foreground shadow-[0_12px_40px_-12px_color-mix(in_oklab,var(--color-accent)_60%,transparent)] ring-1 ring-accent/50"
+                      : "bg-card/70 text-foreground shadow-[0_8px_28px_-12px_rgba(0,0,0,0.45)] ring-1 ring-border/60"
+                  }`}
+                  style={{
+                    left: `clamp(56px, ${x}%, calc(100% - 56px))`,
+                    top: `clamp(28px, ${y}%, calc(100% - 28px))`,
+                    maxWidth: 180,
+                  }}
+                >
+                  <span className="block truncate">{t.title}</span>
+                  <div className="pointer-events-none absolute left-1/2 top-full z-30 mt-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-popover/95 px-3 py-2 text-[11px] text-popover-foreground shadow-xl ring-1 ring-border group-hover:block">
+                    <div className="font-semibold">{t.title}</div>
+                    <div className="mt-0.5 text-muted-foreground">
+                      {t.category} · urg {t.urgency} · cmp {c} · score {score.toFixed(1)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-
-          {sorted.map((t) => {
-            const x = ((t.urgency - 1) / 9) * 100;
-            const y = 100 - ((t.impact - 1) / 9) * 100;
-            const critical = priorityScore(t) >= 7;
-            return (
-              <div
-                key={t.id}
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData("text/plain", t.id)}
-                onClick={() => { setEditing(t); setOpen(true); }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab rounded-xl px-3 py-1.5 text-xs font-medium shadow-lg transition-all duration-300 hover:scale-110 active:cursor-grabbing ${
-                  critical
-                    ? "bg-gradient-to-r from-accent to-primary text-primary-foreground ring-2 ring-accent/40"
-                    : "glass text-foreground"
-                }`}
-                style={{ left: `calc(${x}% + 24px - ${x * 0.48}px)`, top: `calc(${y}% + 24px - ${y * 0.48}px)`, maxWidth: 160 }}
-                title={`${t.title} · score ${priorityScore(t).toFixed(1)}`}
-              >
-                <span className="block truncate">{t.title}</span>
-              </div>
-            );
-          })}
         </div>
 
         <aside className="surface p-5">
