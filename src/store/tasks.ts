@@ -11,6 +11,7 @@ export interface Task {
   category: string;
   impact: number; // 1-10
   urgency: number; // 1-10
+  complexity?: number; // 1-10 (for strategic matrix Y axis)
   deadline: string | null; // ISO
   duration: number; // minutes
   energy: Energy;
