@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Shell } from "@/components/Shell";
 import { TaskForm } from "@/components/TaskForm";
 import { useTaskStore, priorityScore, type Task } from "@/store/tasks";
@@ -23,6 +23,8 @@ function MatrixPage() {
   const setStatus = useTaskStore((s) => s.setStatus);
   const [editing, setEditing] = useState<Task | null>(null);
   const [open, setOpen] = useState(false);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const dragOffset = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const filtered = useMemo(() => {
     let xs = tasks.filter((t) => t.status !== "completed");
@@ -41,17 +43,37 @@ function MatrixPage() {
   const categories = Array.from(new Set(tasks.map((t) => t.category)));
   const sorted = [...filtered].sort((a, b) => priorityScore(b) - priorityScore(a));
 
-  const handleDrop = (e: React.DragEvent, urgency: number, impact: number) => {
+  const getComplexity = (t: Task) => t.complexity ?? t.impact;
+
+  const handleDragStart = (e: React.DragEvent, id: string) => {
+    e.dataTransfer.setData("text/plain", id);
+    e.dataTransfer.effectAllowed = "move";
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    dragOffset.current = {
+      x: e.clientX - (rect.left + rect.width / 2),
+      y: e.clientY - (rect.top + rect.height / 2),
+    };
+  };
+
+  const handleBoardDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const id = e.dataTransfer.getData("text/plain");
-    if (id) updateTask(id, { urgency, impact });
+    const board = boardRef.current;
+    if (!id || !board) return;
+    const rect = board.getBoundingClientRect();
+    const px = (e.clientX - dragOffset.current.x - rect.left) / rect.width;
+    const py = (e.clientY - dragOffset.current.y - rect.top) / rect.height;
+    const clamp = (v: number) => Math.max(0, Math.min(1, v));
+    const urgency = Math.round(1 + clamp(px) * 9);
+    const complexity = Math.round(1 + (1 - clamp(py)) * 9);
+    updateTask(id, { urgency, complexity });
   };
 
   return (
     <Shell>
       <PageHeader
         title="Matriz Estratégica"
-        subtitle="Posición visual por impacto y urgencia. Arrastra para ajustar."
+        subtitle="Posición continua por complejidad y urgencia. Arrastra libremente."
         action={
           <button
             onClick={() => { setEditing(null); setOpen(true); }}
