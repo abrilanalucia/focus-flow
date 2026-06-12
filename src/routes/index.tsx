@@ -162,16 +162,29 @@ function Chip({ children, active, onClick }: { children: React.ReactNode; active
   );
 }
 
-function Quadrant({ pos, label, tone }: { pos: string; label: string; tone: string }) {
+function QuadLabel({
+  pos,
+  title,
+  hint,
+  emphasis,
+}: {
+  pos: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+  title: string;
+  hint: string;
+  emphasis?: boolean;
+}) {
   const map: Record<string, string> = {
-    "top-left": "top-2 left-3",
-    "top-right": "top-2 right-3",
-    "bottom-left": "bottom-2 left-3",
-    "bottom-right": "bottom-2 right-3",
+    "top-left": "top-3 left-4 text-left",
+    "top-right": "top-3 right-4 text-right",
+    "bottom-left": "bottom-6 left-4 text-left",
+    "bottom-right": "bottom-6 right-4 text-right",
   };
   return (
-    <div className={`absolute ${map[pos]} text-[10px] uppercase tracking-widest text-muted-foreground/70`}>
-      <span className="opacity-60">{tone}</span>
+    <div className={`pointer-events-none absolute ${map[pos]} max-w-[45%]`}>
+      <div className={`text-[11px] font-semibold uppercase tracking-[0.18em] ${emphasis ? "text-foreground" : "text-foreground/70"}`}>
+        {title}
+      </div>
+      <div className="mt-0.5 text-[10px] text-muted-foreground/80">{hint}</div>
     </div>
   );
 }
