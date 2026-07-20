@@ -5,6 +5,12 @@ import { KindPicker } from "@/components/KindPicker";
 import { TaskForm } from "@/components/TaskForm";
 import type { Kind } from "@/store/tasks";
 import { playBell } from "@/lib/bell";
+import { supabase } from "@/integrations/supabase/client";
+
+async function handleSignOut() {
+  await supabase.auth.signOut();
+  window.location.href = "/auth";
+}
 
 const nav = [
   { to: "/", label: "Matriz" },
@@ -134,6 +140,13 @@ export function Shell({ children }: { children: ReactNode }) {
               title="Cambiar tema"
             >
               {theme === "cold" ? "❄ Frío" : "✦ Cálido"}
+            </button>
+            <button
+              onClick={handleSignOut}
+              className="rounded-xl bg-foreground/5 px-3 py-1.5 text-xs font-medium text-muted-foreground transition-all hover:text-foreground"
+              title="Cerrar sesión"
+            >
+              ⎋
             </button>
           </div>
         </div>

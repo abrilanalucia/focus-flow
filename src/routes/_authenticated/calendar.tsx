@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Shell } from "@/components/Shell";
-import { PageHeader } from "@/routes/index";
+import { PageHeader } from "@/routes/_authenticated/index";
 import { TaskForm } from "@/components/TaskForm";
 import {
   useTaskStore, selectCommitments, selectSystems,
@@ -10,7 +10,7 @@ import {
 } from "@/store/tasks";
 import { playChirp } from "@/lib/bell";
 
-export const Route = createFileRoute("/calendar")({
+export const Route = createFileRoute("/_authenticated/calendar")({
   head: () => ({
     meta: [
       { title: "Calendario — FlowMatrix" },

@@ -1,114 +1,94 @@
 
-# Plan: FlowMatrix → Personal OS maduro
+# Personal OS → cuenta única en la nube + PWA instalable
 
-Reutilizamos la estructura, estética y componentes ya existentes. Toda la lógica de tipos, priorización y vistas se refactoriza alrededor de un modelo de datos unificado con tres clases de elemento.
+Meta: añadir infraestructura (usuarios, backend, sync, instalación) sin tocar la lógica de priorización, matriz, calendario, clusters, historial ni modo enfoque, y sin rediseñar la interfaz.
 
-## 1. Modelo de datos (src/store/tasks.ts)
+Basado en tus respuestas:
+- Login obligatorio (Google + Email/Password).
+- Al primer login se migra automáticamente lo que hay en localStorage a la cuenta.
+- No se agrega entidad "Notas".
+- Sincronización por refresh on focus (sin realtime).
 
-Reemplazar `TaskType = "fixed" | "flexible"` por un discriminador `kind = "action" | "commitment" | "system"`. Unificado en un solo store para simplificar persistencia y filtros.
+---
 
-```ts
-type Kind = "action" | "commitment" | "system";
-type Category = { id: string; name: string };
+## 1. Backend — Lovable Cloud (Supabase)
 
-interface Action  { kind:"action"; id; title; category; impact; urgency; complexity; duration; deadline?; status; createdAt }
-interface Commitment { kind:"commitment"; id; title; category; startAt; duration; createdAt }
-interface System  {
-  kind:"system"; id; title; category; duration;
-  recurrence: { type:"daily"|"weekly"; days?: number[]; time: "HH:mm" };
-  startDate: ISO;                 // desde cuándo aplica (fecha de creación/edición)
-  trackHistory: boolean;          // true = hábito (registra cumplimiento); false = horario (solo muestra)
-  completions: Record<string,boolean>; // "YYYY-MM-DD" → true si se marcó hecho ese día
-  createdAt;
-}
+Se habilita Lovable Cloud. Se crean las tablas por usuario (una fila = un item, `user_id` obligatorio, RLS estricto para que cada cuenta vea solo lo suyo):
+
+```
+categories(id, user_id, name, created_at)
+actions(id, user_id, title, category, impact, urgency, complexity,
+        duration, deadline, status, completed_at, created_at)
+commitments(id, user_id, title, category, start_at, duration, created_at)
+systems(id, user_id, title, category, duration,
+        recurrence jsonb, start_date, track_history, completions jsonb,
+        created_at)
 ```
 
-Cambios en el store:
-- `categories: Category[]` persistidas (autocompletado tipo Notion).
-- Reemplazo del `seed` por uno nuevo con ejemplos de cada tipo (reset limpio: bump del `name` en `persist` a `flowmatrix-store-v2` para invalidar datos previos sin código de migración).
-- Eliminar `autoScheduleTasks` (ya no aplica: Acciones no van al calendario, Compromisos y Sistemas ya traen su hora).
-- `priorityScore` se conserva pero solo se aplica a Acciones.
-- Nuevas acciones del store: `addCategory`, `completeAction(id)` (mueve a historial), `toggleSystemDone(id, dateKey)`, `getRoutinesForDay(date)`, `getCommitmentsInRange`, `expandSystemOccurrences(range)`.
+- Historial = `actions` con `status = 'completed'` (misma tabla; no duplico datos).
+- RLS: `auth.uid() = user_id` para SELECT/INSERT/UPDATE/DELETE en las 4 tablas.
+- GRANTs a `authenticated` en cada tabla (según reglas del proyecto).
 
-## 2. Formulario de creación (menú previo)
+## 2. Autenticación
 
-- Botón "+ Nuevo" abre un pequeño popover con 3 opciones: Acción / Compromiso / Sistema.
-- Cada elección abre `TaskForm` con los campos relevantes al `kind` (los campos comunes se comparten; los específicos son condicionales). Un solo componente, formulario controlado por `kind`.
-- Campo Categoría: `Combobox` que lee `categories` del store; permite tipear nueva → se guarda y queda disponible.
-- El mismo formulario sirve para edición; el `kind` queda fijo tras crear.
+- Email + contraseña (nativo).
+- Google (proveedor social gestionado).
+- Rutas de la app pasan a estar detrás del gate `_authenticated` gestionado por la integración; se crea `/auth` con las dos opciones (login/registro/Google).
+- Root layout escucha `onAuthStateChange` para invalidar cache al iniciar/cerrar sesión.
 
-## 3. Matriz Estratégica (src/routes/index.tsx)
+## 3. Migración de datos (única vez, primer login)
 
-Cambios mínimos:
-- Filtrar `tasks.filter(t => t.kind === "action")` antes del render.
-- Al soltar una tarjeta, sobrescribir `impact`/`urgency`/`complexity` (ya lo hace) → la checklist lateral se reordena automáticamente por el mismo `priorityScore`.
-- Deadline objetivo sobre urgencia subjetiva: en `priorityScore` incrementar peso del `deadlineWeight` cuando falten <24h (ya se hace vía tabla).
+En cuanto la sesión queda activa por primera vez en un dispositivo:
+1. Se lee el store `flowmatrix-store-v2` de localStorage.
+2. Si la cuenta en la nube está vacía → se sube todo tal cual (categorías, acciones, compromisos, sistemas).
+3. Si la cuenta ya tiene datos → se hace merge sin duplicar (por `id` existente; en conflicto gana la nube), y se suben solo los ids nuevos.
+4. Se marca `migrated_v2 = true` en la cuenta (fila flag) para no repetir la migración en otros dispositivos.
+5. Se limpia el localStorage de datos (se conservan solo preferencias UI: `theme`, `focusMode`, `categoryFilter`).
 
-## 4. Checklist lateral
+## 4. Sincronización
 
-- Solo Acciones activas, ordenadas por `priorityScore`.
-- Botón "✓" ejecuta `completeAction(id)`:
-  1. Reproduce campana (WebAudio, ver §8).
-  2. Marca `status = "completed"` y la envía al historial (no aparece más en la lista activa).
-  3. La siguiente Acción sube automáticamente por reordenamiento.
-- Nueva ruta oculta `/history` accesible desde un enlace pequeño ("Historial") en el header de la checklist.
+- Se reemplaza el store Zustand persistido por un cache en memoria alimentado por TanStack Query (que ya viene con el stack).
+- Cada mutación (crear/editar/borrar/completar/toggle) escribe a Supabase vía server functions autenticadas y actualiza el cache localmente (optimista, para no perder la fluidez actual).
+- **Refresh on focus**: refetch automático al volver la pestaña o abrir la app. Sin suscripciones realtime.
+- Fallback offline básico: si una mutación falla por red, se reintenta al recuperar conexión (comportamiento estándar de React Query). No hay cola persistente compleja.
 
-## 5. Calendario (src/routes/calendar.tsx)
+## 5. PWA instalable
 
-- Muestra Compromisos + ocurrencias de Sistemas (expandidas en el rango visible desde `startDate`).
-- Solapamiento tipo Google Calendar: cuando dos bloques comparten franja, se dibujan lado a lado con anchos iguales (algoritmo simple de "columnas" por franja).
-- Edición de un Sistema: la nueva regla se aplica **desde la fecha de edición** (se guarda `startDate = today`; las ocurrencias previas quedan como estaban en el historial de `completions`).
-- Cada ocurrencia de Sistema con `trackHistory: true` es clickeable:
-  - Click → `toggleSystemDone(id, dateKey)` → la tarjeta se desvanece con animación suave.
-  - Solo quedan visibles los hábitos **no cumplidos** en cada día → el calendario funciona como historial gráfico navegable hacia atrás.
-- Sistemas con `trackHistory: false` (ej. horario universitario) se muestran siempre; no se pueden marcar.
+- Manifest (`public/manifest.webmanifest`) con name, short_name, `display: "standalone"`, theme_color, background_color e íconos.
+- Íconos generados (192, 512, maskable) coherentes con la estética actual.
+- Head tags: `manifest`, `theme-color`, `apple-touch-icon`.
+- **Sin service worker offline** (no lo pediste; añadirlo introduce cache stale y complica la sync). Instalable + responsive es suficiente para "usarla como app".
+- Responsive: la app ya usa Tailwind; se ajustan puntos concretos (nav lateral colapsable en <768px, matriz con scroll horizontal en móvil, calendario con vista de día por defecto en móvil). Sin rediseño.
 
-## 6. Clusters (bandeja de entrada)
+## 6. Lo que NO cambia
 
-- Se conserva la vista actual completa.
-- Se añade: filtro de segmento "Activos / Completados" arriba, y muestra los tres kinds (badge de color según kind).
-- Categoría en el formulario ya viene con autocompletado del store (§2).
+- `priorityScore`, `quadrantOf`, `systemAppliesOn`, `dayKey`, seed logic, `playBell()`, todas las vistas (Matriz, Calendario, Clusters, Historial, Modo Enfoque), formularios, drag & drop, filtros, temas frío/cálido.
+- Las firmas de las funciones que hoy usan `useTaskStore` cambian su fuente (React Query hooks) pero devuelven los mismos shapes → componentes intactos salvo import.
 
-## 7. Rutinas de Hoy
+---
 
-Según la respuesta de la usuaria, no es una ruta separada: la información vive en el Calendario (ocurrencias del día + click para cumplir). Añadimos únicamente:
-- Un widget compacto "Rutinas de hoy" arriba de la Matriz mostrando los Sistemas de hoy no cumplidos, con el mismo click → completar (sincroniza con Calendario porque ambos leen `completions`).
-- Sin ruta nueva, sin lógica duplicada.
+## Detalles técnicos
 
-## 8. Modo Enfoque
+**Archivos nuevos**
+- Migración SQL con las 4 tablas + RLS + GRANTs + flag de migración.
+- `src/routes/auth.tsx` (login/registro/Google).
+- `src/routes/_authenticated/route.tsx` — lo gestiona la integración.
+- `src/lib/items.functions.ts` — server functions CRUD autenticadas (`requireSupabaseAuth`) para actions, commitments, systems, categories.
+- `src/lib/migration.ts` — sube localStorage a la cuenta la primera vez.
+- `src/hooks/useItems.ts` — hooks React Query que reemplazan las lecturas de `useTaskStore`.
+- `public/manifest.webmanifest` + íconos.
 
-- Al activar `focusMode`, el `Shell` renderiza una vista alternativa:
-  - Oculta nav lateral, checklist, clusters, rutinas.
-  - Muestra únicamente una **lista vertical minimalista** con las Acciones "Críticas" (urgencia≥7 y complejidad≥7) + "Operativas" (urgencia≥7, complejidad<7), ordenadas por `priorityScore`.
-  - Tipografía grande, mucho aire, mismos tokens de color (frío/cálido).
-- Botón flotante fijo (esquina superior derecha) siempre visible para salir del modo → toggle del mismo estado ya existente.
+**Archivos refactorizados (mismo comportamiento)**
+- `src/store/tasks.ts` → queda solo con UI state (`theme`, `focusMode`, `categoryFilter`) + selectores puros; las mutaciones delegan a hooks.
+- `src/components/Shell.tsx`, `src/components/TaskForm.tsx`, `src/routes/index.tsx`, `calendar.tsx`, `clusters.tsx`, `history.tsx` → cambian imports para usar los nuevos hooks; JSX intacto.
+- Rutas actuales se mueven a `src/routes/_authenticated/` (matriz sigue siendo `/`).
+- `src/routes/__root.tsx` → añade manifest links, meta descriptivo, listener `onAuthStateChange`.
+- `src/start.ts` → registra el `functionMiddleware` de bearer.
 
-## 9. Audio de dopamina
+**Fuera de alcance**
+- Notas (descartado).
+- Realtime (descartado).
+- Modo offline con service worker (no pedido; se puede añadir después).
+- Reset password / verificación de email (se puede sumar en una segunda pasada si lo querés).
 
-- `src/lib/bell.ts`: función `playBell()` que crea un `AudioContext` on-demand, dispara dos osciladores (fundamental + quinta) con envolvente exponencial corta. Sin assets, sin descargas.
-- Se llama desde `completeAction` y opcionalmente desde `toggleSystemDone` (hábito cumplido).
-
-## 10. Migración
-
-Reset con seed nuevo:
-- Cambiar `persist({ name: "flowmatrix-store-v2" })` → los datos del MVP anterior se descartan automáticamente al primer arranque.
-- Seed inicial: 3 Acciones, 2 Compromisos, 2 Sistemas (uno horario, uno hábito), 4 categorías.
-
-## Archivos afectados
-
-- `src/store/tasks.ts` — reescritura del modelo, categorías, helpers de recurrencia, remover auto-schedule.
-- `src/components/TaskForm.tsx` — condicional por `kind`, combobox de categorías.
-- `src/components/Shell.tsx` — menú previo "+ Nuevo", vista alterna Modo Enfoque, botón flotante de salida, link a Rutinas de Hoy (widget).
-- `src/routes/index.tsx` — filtrar solo Acciones; añadir widget "Rutinas de hoy"; checklist con `completeAction` + campana.
-- `src/routes/calendar.tsx` — expansión de Sistemas, layout lado a lado en colisiones, click-to-complete con fade, navegación de días.
-- `src/routes/clusters.tsx` — filtro Activos/Completados, badges por kind.
-- `src/routes/history.tsx` — nueva ruta simple (lista de acciones completadas).
-- `src/lib/bell.ts` — nuevo, WebAudio.
-
-## Fuera de alcance (confirmado)
-
-- Recurrencias avanzadas tipo RRULE (mensual, saltos, fin de recurrencia).
-- Historial de rachas más allá del propio calendario.
-- Sistema de notificaciones/alertas.
-
-¿Confirmas para pasar a build?
+¿Confirmás para pasar a build?

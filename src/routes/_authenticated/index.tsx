@@ -8,7 +8,7 @@ import {
 } from "@/store/tasks";
 import { playBell, playChirp } from "@/lib/bell";
 
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute("/_authenticated/")({
   head: () => ({
     meta: [
       { title: "Matriz Estratégica — FlowMatrix" },
