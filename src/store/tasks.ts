@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { cloudUpsertItem, cloudDeleteItem, cloudUpsertCategory } from "@/lib/items.functions";
 
 // ============================================================
 // Personal OS — modelo de datos
@@ -78,6 +79,21 @@ function uid() {
   return Math.random().toString(36).slice(2, 10);
 }
 
+// ------------------------------------------------------------
+// Cloud sync (fire-and-forget). Silently ignore errors here so the
+// UI stays responsive; the sync hook will refetch on focus / auth.
+// ------------------------------------------------------------
+function pushItem(item: Item) {
+  const { id, kind, ...rest } = item as any;
+  void cloudUpsertItem({ data: { id, kind, data: rest } }).catch(() => {});
+}
+function pushDelete(id: string) {
+  void cloudDeleteItem({ data: { id } }).catch(() => {});
+}
+function pushCategory(c: Category) {
+  void cloudUpsertCategory({ data: { id: c.id, name: c.name } }).catch(() => {});
+}
+
 export function dayKey(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -146,57 +162,34 @@ function inHours(h: number): string {
   return new Date(Date.now() + h * 36e5).toISOString();
 }
 
-const seedCategories: Category[] = [
-  { id: uid(), name: "Trabajo" },
-  { id: uid(), name: "Estudio" },
-  { id: uid(), name: "Salud" },
-  { id: uid(), name: "Personal" },
-];
-
-const seedItems: Item[] = [
-  {
-    id: uid(), kind: "action", title: "Revisar propuesta cliente", category: "Trabajo",
-    impact: 9, urgency: 8, complexity: 7, duration: 60, deadline: inHours(30),
-    status: "pending", createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "action", title: "Estudiar para examen", category: "Estudio",
-    impact: 8, urgency: 9, complexity: 8, duration: 90, deadline: inHours(48),
-    status: "pending", createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "action", title: "Llamar al banco", category: "Personal",
-    impact: 3, urgency: 7, complexity: 2, duration: 15, deadline: inHours(12),
-    status: "pending", createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "action", title: "Leer capítulo del libro", category: "Personal",
-    impact: 5, urgency: 2, complexity: 3, duration: 30, deadline: null,
-    status: "pending", createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "commitment", title: "Reunión con equipo", category: "Trabajo",
-    startAt: (() => { const d = new Date(); d.setHours(15, 0, 0, 0); return d.toISOString(); })(),
-    duration: 60, createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "commitment", title: "Cita médica", category: "Salud",
-    startAt: (() => { const d = new Date(); d.setDate(d.getDate() + 2); d.setHours(11, 0, 0, 0); return d.toISOString(); })(),
-    duration: 45, createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "system", title: "Meditar 10 min", category: "Salud",
-    duration: 10, recurrence: { type: "daily", time: "07:00" },
-    startDate: startDateISO, trackHistory: true, completions: {},
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: uid(), kind: "system", title: "Clase de cálculo", category: "Estudio",
-    duration: 90, recurrence: { type: "weekly", days: [1, 3, 5], time: "10:00" },
-    startDate: startDateISO, trackHistory: false, completions: {},
-    createdAt: new Date().toISOString(),
-  },
-];
+/** Seed usado sólo para la migración inicial del usuario sin datos. */
+export function buildSeed(): { items: Item[]; categories: Category[] } {
+  const categories: Category[] = [
+    { id: uid(), name: "Trabajo" },
+    { id: uid(), name: "Estudio" },
+    { id: uid(), name: "Salud" },
+    { id: uid(), name: "Personal" },
+  ];
+  const items: Item[] = [
+    { id: uid(), kind: "action", title: "Revisar propuesta cliente", category: "Trabajo",
+      impact: 9, urgency: 8, complexity: 7, duration: 60, deadline: inHours(30),
+      status: "pending", createdAt: new Date().toISOString() },
+    { id: uid(), kind: "action", title: "Estudiar para examen", category: "Estudio",
+      impact: 8, urgency: 9, complexity: 8, duration: 90, deadline: inHours(48),
+      status: "pending", createdAt: new Date().toISOString() },
+    { id: uid(), kind: "action", title: "Llamar al banco", category: "Personal",
+      impact: 3, urgency: 7, complexity: 2, duration: 15, deadline: inHours(12),
+      status: "pending", createdAt: new Date().toISOString() },
+    { id: uid(), kind: "commitment", title: "Reunión con equipo", category: "Trabajo",
+      startAt: (() => { const d = new Date(); d.setHours(15, 0, 0, 0); return d.toISOString(); })(),
+      duration: 60, createdAt: new Date().toISOString() },
+    { id: uid(), kind: "system", title: "Meditar 10 min", category: "Salud",
+      duration: 10, recurrence: { type: "daily", time: "07:00" },
+      startDate: startDateISO, trackHistory: true, completions: {},
+      createdAt: new Date().toISOString() },
+  ];
+  return { items, categories };
+}
 
 // ------------------------------------------------------------
 // Store
@@ -208,6 +201,10 @@ interface State {
   theme: Theme;
   focusMode: boolean;
   categoryFilter: string | null;
+  hydrated: boolean;
+
+  hydrate: (items: Item[], categories: Category[]) => void;
+  reset: () => void;
 
   addItem: (item: Omit<Item, "id" | "createdAt"> & { id?: string }) => void;
   updateItem: (id: string, patch: Partial<Item>) => void;
@@ -227,11 +224,15 @@ interface State {
 export const useTaskStore = create<State>()(
   persist(
     (set, get) => ({
-      items: seedItems,
-      categories: seedCategories,
+      items: [],
+      categories: [],
       theme: "cold",
       focusMode: false,
       categoryFilter: null,
+      hydrated: false,
+
+      hydrate: (items, categories) => set({ items, categories, hydrated: true }),
+      reset: () => set({ items: [], categories: [], hydrated: false, categoryFilter: null }),
 
       addItem: (item) => {
         const full = {
@@ -239,68 +240,88 @@ export const useTaskStore = create<State>()(
           createdAt: new Date().toISOString(),
           ...item,
         } as Item;
-        // Registrar categoría si es nueva
         const cats = get().categories;
         if (full.category && !cats.some((c) => c.name.toLowerCase() === full.category.toLowerCase())) {
-          set({ categories: [...cats, { id: uid(), name: full.category }] });
+          const nc: Category = { id: uid(), name: full.category };
+          set({ categories: [...cats, nc] });
+          pushCategory(nc);
         }
         set({ items: [...get().items, full] });
+        pushItem(full);
       },
 
       updateItem: (id, patch) => {
         const cats = get().categories;
         if (patch.category && !cats.some((c) => c.name.toLowerCase() === patch.category!.toLowerCase())) {
-          set({ categories: [...cats, { id: uid(), name: patch.category }] });
+          const nc: Category = { id: uid(), name: patch.category! };
+          set({ categories: [...cats, nc] });
+          pushCategory(nc);
         }
-        set({
-          items: get().items.map((it) => (it.id === id ? ({ ...it, ...patch } as Item) : it)),
-        });
+        const next = get().items.map((it) => (it.id === id ? ({ ...it, ...patch } as Item) : it));
+        set({ items: next });
+        const updated = next.find((it) => it.id === id);
+        if (updated) pushItem(updated);
       },
 
-      deleteItem: (id) => set({ items: get().items.filter((it) => it.id !== id) }),
+      deleteItem: (id) => {
+        set({ items: get().items.filter((it) => it.id !== id) });
+        pushDelete(id);
+      },
 
       addCategory: (name) => {
         const n = name.trim();
         if (!n) return;
         const cats = get().categories;
         if (cats.some((c) => c.name.toLowerCase() === n.toLowerCase())) return;
-        set({ categories: [...cats, { id: uid(), name: n }] });
+        const nc: Category = { id: uid(), name: n };
+        set({ categories: [...cats, nc] });
+        pushCategory(nc);
       },
 
-      completeAction: (id) =>
-        set({
-          items: get().items.map((it) =>
-            it.id === id && it.kind === "action"
-              ? { ...it, status: "completed", completedAt: new Date().toISOString() }
-              : it,
-          ),
-        }),
+      completeAction: (id) => {
+        const next = get().items.map((it) =>
+          it.id === id && it.kind === "action"
+            ? { ...it, status: "completed" as const, completedAt: new Date().toISOString() }
+            : it,
+        );
+        set({ items: next });
+        const u = next.find((it) => it.id === id);
+        if (u) pushItem(u);
+      },
 
-      reopenAction: (id) =>
-        set({
-          items: get().items.map((it) =>
-            it.id === id && it.kind === "action"
-              ? { ...it, status: "pending", completedAt: null }
-              : it,
-          ),
-        }),
+      reopenAction: (id) => {
+        const next = get().items.map((it) =>
+          it.id === id && it.kind === "action"
+            ? { ...it, status: "pending" as const, completedAt: null }
+            : it,
+        );
+        set({ items: next });
+        const u = next.find((it) => it.id === id);
+        if (u) pushItem(u);
+      },
 
-      toggleSystemDone: (id, key) =>
-        set({
-          items: get().items.map((it) => {
-            if (it.id !== id || it.kind !== "system") return it;
-            const completions = { ...it.completions };
-            if (completions[key]) delete completions[key];
-            else completions[key] = true;
-            return { ...it, completions };
-          }),
-        }),
+      toggleSystemDone: (id, key) => {
+        const next = get().items.map((it) => {
+          if (it.id !== id || it.kind !== "system") return it;
+          const completions = { ...it.completions };
+          if (completions[key]) delete completions[key];
+          else completions[key] = true;
+          return { ...it, completions };
+        });
+        set({ items: next });
+        const u = next.find((it) => it.id === id);
+        if (u) pushItem(u);
+      },
 
       setTheme: (t) => set({ theme: t }),
       toggleFocus: () => set({ focusMode: !get().focusMode }),
       setCategoryFilter: (c) => set({ categoryFilter: c }),
     }),
-    { name: "flowmatrix-store-v2" },
+    {
+      name: "flowmatrix-ui-v3",
+      // Sólo persistimos preferencias UI; los datos viven en la nube.
+      partialize: (s) => ({ theme: s.theme, focusMode: s.focusMode }) as any,
+    },
   ),
 );
 
