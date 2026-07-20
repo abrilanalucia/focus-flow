@@ -5,7 +5,7 @@ import { PageHeader } from "@/routes/index";
 import { TaskForm } from "@/components/TaskForm";
 import { useTaskStore, type Item, type Kind } from "@/store/tasks";
 
-export const Route = createFileRoute("/clusters")({
+export const Route = createFileRoute("/_authenticated/clusters")({
   head: () => ({
     meta: [
       { title: "Clusters — FlowMatrix" },

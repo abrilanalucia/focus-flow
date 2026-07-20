@@ -3,7 +3,7 @@ import { Shell } from "@/components/Shell";
 import { PageHeader } from "@/routes/index";
 import { useTaskStore, selectActions } from "@/store/tasks";
 
-export const Route = createFileRoute("/history")({
+export const Route = createFileRoute("/_authenticated/history")({
   head: () => ({
     meta: [
       { title: "Historial — FlowMatrix" },

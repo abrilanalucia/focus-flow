@@ -10,7 +10,7 @@ import {
 } from "@/store/tasks";
 import { playChirp } from "@/lib/bell";
 
-export const Route = createFileRoute("/calendar")({
+export const Route = createFileRoute("/_authenticated/calendar")({
   head: () => ({
     meta: [
       { title: "Calendario — FlowMatrix" },
