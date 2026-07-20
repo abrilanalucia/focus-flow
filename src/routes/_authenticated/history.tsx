@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Shell } from "@/components/Shell";
-import { PageHeader } from "@/routes/index";
+import { PageHeader } from "@/routes/_authenticated/index";
 import { useTaskStore, selectActions } from "@/store/tasks";
 
 export const Route = createFileRoute("/_authenticated/history")({
